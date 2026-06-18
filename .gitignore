@@ -1,0 +1,9 @@
+# 忽略文件
+*.pyc
+__pycache__/
+*.db
+*.wav
+*.mp3
+.env
+.venv
+venv/

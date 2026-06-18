@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>提醒系统管理面板</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-left">
+                <h1>⏰ 提醒系统管理面板</h1>
+                <div class="clock" id="clock">--:--:--</div>
+            </div>
+            <div class="header-actions">
+                <button onclick="refreshData()" class="btn btn-primary">🔄 刷新</button>
+                <button onclick="triggerCheck()" class="btn btn-warning">⚡ 立即检查</button>
+                <button onclick="reloadJson()" class="btn btn-info">📄 导入 JSON</button>
+            </div>
+        </header>
+
+        <!-- 统计卡片 -->
+        <section class="stats-grid" id="stats-cards">
+            <div class="stat-card pending">
+                <span class="stat-value" id="stat-pending">0</span>
+                <span class="stat-label">待触发</span>
+            </div>
+            <div class="stat-card triggered">
+                <span class="stat-value" id="stat-triggered">0</span>
+                <span class="stat-label">已触发</span>
+            </div>
+            <div class="stat-card failed">
+                <span class="stat-value" id="stat-failed">0</span>
+                <span class="stat-label">失败</span>
+            </div>
+            <div class="stat-card total">
+                <span class="stat-value" id="stat-total">0</span>
+                <span class="stat-label">总计</span>
+            </div>
+            <div class="stat-card messages">
+                <span class="stat-value" id="stat-msgs">0</span>
+                <span class="stat-label">聊天记录</span>
+            </div>
+            <div class="stat-card tts">
+                <span class="stat-value" id="stat-tts">0</span>
+                <span class="stat-label">TTS 播报</span>
+            </div>
+        </section>
+
+        <!-- 添加提醒表单 -->
+        <section class="add-reminder">
+            <h2>✏️ 添加提醒</h2>
+            <form id="add-form" onsubmit="addReminder(event)">
+                <div class="form-row">
+                    <div class="form-group form-group-content">
+                        <label for="reminder-content">提醒内容</label>
+                        <input type="text" id="reminder-content" placeholder="例如：该吃饭了" required>
+                    </div>
+                    <div class="form-group form-group-time">
+                        <label for="reminder-time">提醒时间</label>
+                        <input type="datetime-local" id="reminder-time" required>
+                    </div>
+                    <div class="form-group form-group-btn">
+                        <button type="submit" class="btn btn-primary btn-add">➕ 添加提醒</button>
+                    </div>
+                </div>
+                <div class="quick-times">
+                    <span class="quick-label">快速设置：</span>
+                    <button type="button" class="quick-btn" data-minutes="5">5分钟后</button>
+                    <button type="button" class="quick-btn" data-minutes="15">15分钟后</button>
+                    <button type="button" class="quick-btn" data-minutes="30">30分钟后</button>
+                    <button type="button" class="quick-btn" data-minutes="60">1小时后</button>
+                    <button type="button" class="quick-btn" onclick="setTomorrow()">明天</button>
+                </div>
+            </form>
+        </section>
+
+        <!-- 下一条提醒 -->
+        <section class="next-reminder" id="next-reminder-section">
+            <h3>📌 下一条提醒</h3>
+            <div id="next-reminder-content">
+                <span class="placeholder">无待处理提醒 ✅</span>
+            </div>
+        </section>
+
+        <!-- 提醒列表 -->
+        <section class="reminder-list">
+            <h2>📋 提醒记录</h2>
+            <div class="filter-bar">
+                <button class="filter-btn active" data-status="">全部</button>
+                <button class="filter-btn" data-status="pending">待触发</button>
+                <button class="filter-btn" data-status="triggered">已触发</button>
+                <button class="filter-btn" data-status="failed">失败</button>
+            </div>
+            <table id="reminder-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>提醒内容</th>
+                        <th>提醒时间</th>
+                        <th>状态</th>
+                        <th>触发时间</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody id="reminder-tbody">
+                    <tr><td colspan="6" class="loading">加载中...</td></tr>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- TTS 日志 -->
+        <section class="tts-section">
+            <h2>🔊 TTS 播报日志</h2>
+            <table id="tts-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>内容</th>
+                        <th>状态</th>
+                        <th>音频文件</th>
+                        <th>时间</th>
+                    </tr>
+                </thead>
+                <tbody id="tts-tbody">
+                    <tr><td colspan="5" class="loading">加载中...</td></tr>
+                </tbody>
+            </table>
+        </section>
+    </div>
+
+    <!-- 隐藏的 audio 播放器 -->
+    <audio id="audio-player" style="display:none"></audio>
+
+    <script>
+        // ====== 实时时钟 ======
+        function updateClock() {
+            const now = new Date();
+            const s = now.toLocaleString('zh-CN', { hour12: false,
+                year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit'
+            });
+            document.getElementById('clock').textContent = '🕐 ' + s;
+        }
+        updateClock();
+        setInterval(updateClock, 1000);
+
+        // ====== 初始化日期控件默认值 ======
+        function initDateTime() {
+            const now = new Date();
+            // 默认设为1小时后
+            now.setHours(now.getHours() + 1);
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            const h = String(now.getHours()).padStart(2, '0');
+            const min = String(now.getMinutes()).padStart(2, '0');
+            document.getElementById('reminder-time').value = `${y}-${m}-${d}T${h}:${min}`;
+        }
+        initDateTime();
+
+        // ====== 快速设置时间 ======
+        document.querySelectorAll('.quick-btn[data-minutes]').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const mins = parseInt(this.dataset.minutes);
+                const dt = new Date(Date.now() + mins * 60000);
+                setInputDateTime(dt);
+            });
+        });
+
+        function setTomorrow() {
+            const dt = new Date(Date.now() + 86400000);
+            dt.setHours(9, 0, 0, 0);
+            setInputDateTime(dt);
+        }
+
+        function setInputDateTime(dt) {
+            const y = dt.getFullYear();
+            const m = String(dt.getMonth() + 1).padStart(2, '0');
+            const d = String(dt.getDate()).padStart(2, '0');
+            const h = String(dt.getHours()).padStart(2, '0');
+            const min = String(dt.getMinutes()).padStart(2, '0');
+            document.getElementById('reminder-time').value = `${y}-${m}-${d}T${h}:${min}`;
+        }
+
+        // ====== 添加提醒 ======
+        function addReminder(event) {
+            event.preventDefault();
+            const content = document.getElementById('reminder-content').value.trim();
+            const timeRaw = document.getElementById('reminder-time').value;
+            if (!content) { alert('请输入提醒内容'); return; }
+            if (!timeRaw) { alert('请选择提醒时间'); return; }
+            // 转成 YYYY-MM-DD HH:mm:ss
+            const reminder_time = timeRaw.replace('T', ' ') + ':00';
+
+            fetch('/api/reminders', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({content, reminder_time})
+            })
+            .then(r => r.json())
+            .then(d => {
+                if (d.success) {
+                    document.getElementById('reminder-content').value = '';
+                    initDateTime();
+                    refreshData();
+                    showToast('✅ 提醒已添加', 'success');
+                } else {
+                    showToast('⚠️ ' + d.message, 'warning');
+                }
+            });
+        }
+
+        // ====== 播报音频（浏览器播放） ======
+        function playTts(text) {
+            const player = document.getElementById('audio-player');
+            // 用 /api/tts/generate 获取 WAV 并播放
+            const url = '/api/tts/generate?text=' + encodeURIComponent(text);
+            player.src = url;
+            player.play().catch(e => {
+                showToast('❌ 播放失败: ' + e.message, 'error');
+            });
+        }
+
+        // ====== 更新统计 ======
+        function updateStats() {
+            fetch('/api/stats')
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) return;
+                    const s = data.data;
+                    document.getElementById('stat-pending').textContent = s.pending || 0;
+                    document.getElementById('stat-triggered').textContent = s.triggered || 0;
+                    document.getElementById('stat-failed').textContent = s.failed || 0;
+                    document.getElementById('stat-total').textContent = s.total_reminders || 0;
+                    document.getElementById('stat-msgs').textContent = s.total_messages || 0;
+                    document.getElementById('stat-tts').textContent = s.tts_count || 0;
+
+                    const nextDiv = document.getElementById('next-reminder-content');
+                    if (s.next_reminder) {
+                        nextDiv.innerHTML = `
+                            <div class="next-item">
+                                <span class="next-text">${escapeHtml(s.next_reminder.content)}</span>
+                                <span class="next-time">🕐 ${s.next_reminder.reminder_time}</span>
+                                <button onclick="playTts('${escapeHtml(s.next_reminder.content)}')" class="btn-sm" title="试听">🔊</button>
+                            </div>
+                        `;
+                    } else {
+                        nextDiv.innerHTML = '<span class="placeholder">无待处理提醒 ✅</span>';
+                    }
+                });
+        }
+
+        // ====== 加载提醒列表 ======
+        function loadReminders(status) {
+            status = status || getActiveFilter();
+            const url = status ? `/api/reminders?status=${status}` : '/api/reminders';
+            fetch(url)
+                .then(r => r.json())
+                .then(data => {
+                    const tbody = document.getElementById('reminder-tbody');
+                    if (!data.success || !data.data.length) {
+                        tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无数据</td></tr>';
+                        return;
+                    }
+                    tbody.innerHTML = data.data.map(r => `
+                        <tr class="status-${r.status}">
+                            <td>${r.id}</td>
+                            <td class="content-cell" title="${escapeHtml(r.content)}">${escapeHtml(r.content)}</td>
+                            <td>${r.reminder_time || '-'}</td>
+                            <td><span class="badge badge-${r.status}">${statusLabel(r.status)}</span></td>
+                            <td>${r.triggered_at || '-'}</td>
+                            <td class="actions">
+                                <button onclick="playTts('${escapeHtml(r.content)}')" class="btn-sm" title="浏览器播放">🌐</button>
+                                <button onclick="boardReplay(${r.id})" class="btn-sm" title="板子播报">🔊</button>
+                                <button onclick="deleteReminder(${r.id})" class="btn-sm btn-danger" title="删除">🗑️</button>
+                            </td>
+                        </tr>
+                    `).join('');
+                });
+        }
+
+        // ====== 加载 TTS 日志 ======
+        function loadTtsLogs() {
+            fetch('/api/tts-logs')
+                .then(r => r.json())
+                .then(data => {
+                    const tbody = document.getElementById('tts-tbody');
+                    if (!data.success || !data.data.length) {
+                        tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无日志</td></tr>';
+                        return;
+                    }
+                    tbody.innerHTML = data.data.map(log => `
+                        <tr>
+                            <td>${log.id}</td>
+                            <td class="content-cell" title="${escapeHtml(log.content)}">${escapeHtml(log.content)}</td>
+                            <td><span class="badge badge-${log.status}">${statusLabel(log.status)}</span></td>
+                            <td class="audio-cell">${log.audio_file || '-'}</td>
+                            <td>${log.created_at}</td>
+                        </tr>
+                    `).join('');
+                });
+        }
+
+        // ====== 工具函数 ======
+        function statusLabel(s) {
+            const map = {
+                pending: '⏳ 待触发',
+                triggered: '✅ 已触发',
+                failed: '❌ 失败',
+                success: '✅ 成功',
+                replay: '🔁 重播'
+            };
+            return map[s] || s;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text || '';
+            return div.innerHTML;
+        }
+
+        function getActiveFilter() {
+            const active = document.querySelector('.filter-btn.active');
+            return active ? active.dataset.status : '';
+        }
+
+        function refreshData() {
+            updateStats();
+            loadReminders();
+            loadTtsLogs();
+        }
+
+        function triggerCheck() {
+            fetch('/api/trigger-check')
+                .then(r => r.json())
+                .then(d => { showToast(d.message, 'info'); refreshData(); });
+        }
+
+        function reloadJson() {
+            fetch('/api/refresh')
+                .then(r => r.json())
+                .then(d => { showToast(d.message, 'info'); refreshData(); });
+        }
+
+        function boardReplay(id) {
+            fetch(`/api/reminders/${id}/replay`, { method: 'POST' })
+                .then(r => r.json())
+                .then(d => {
+                    showToast(d.message || (d.success ? '🔊 板子播放中' : '失败'), d.success ? 'success' : 'error');
+                    refreshData();
+                });
+        }
+
+        function deleteReminder(id) {
+            if (!confirm('确定删除这条提醒？')) return;
+            fetch(`/api/reminders/${id}`, { method: 'DELETE' })
+                .then(r => r.json())
+                .then(d => { showToast(d.message, 'info'); refreshData(); });
+        }
+
+        // ====== Toast 通知 ======
+        function showToast(msg, type) {
+            const existing = document.querySelector('.toast');
+            if (existing) existing.remove();
+            const toast = document.createElement('div');
+            toast.className = `toast toast-${type || 'info'}`;
+            toast.textContent = msg;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.classList.add('show'), 10);
+            setTimeout(() => {
+                toast.classList.remove('show');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // ====== 筛选按钮 ======
+        document.querySelectorAll('.filter-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                loadReminders(this.dataset.status);
+            });
+        });
+
+        // ====== 自动刷新（每15秒） ======
+        refreshData();
+        setInterval(refreshData, 15000);
+    </script>
+</body>
+</html>
