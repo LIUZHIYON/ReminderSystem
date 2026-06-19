@@ -191,28 +191,70 @@
         function checkNewTriggered(stats) {
             const current = stats.triggered || 0;
             if (current > lastTriggeredCount && lastTriggeredCount > 0 && autoPlayBrowser) {
-                // 有新的提醒被触发了，获取最新触发的一条
                 const now = Date.now();
-                if (now - lastAutoPlayTime < 5000) return; // 5秒内不重复
+                if (now - lastAutoPlayTime < 8000) return; // 8秒内不重复
                 lastAutoPlayTime = now;
                 
-                // 获取最新触发的提醒
                 fetch('/api/reminders?status=triggered&limit=1')
                     .then(r => r.json())
                     .then(data => {
                         if (data.success && data.data.length > 0) {
-                            const content = data.data[0].content;
+                            const reminder = data.data[0];
+                            const content = reminder.content;
+                            // 用隐藏的 audio 播放
                             const player = document.getElementById('auto-player');
+                            // 先重置再设置新源
+                            player.pause();
+                            player.currentTime = 0;
                             player.src = '/api/tts/generate?text=' + encodeURIComponent(content);
-                            player.play().catch(e => {
-                                // 浏览器可能限制自动播放，显示通知
-                                showToast('🔊 新提醒: ' + content + ' (点击顶部按钮试听)', 'info');
+                            player.load();
+                            player.play().then(() => {
+                                // 播放成功！显示一个短暂的通知
+                                showToast('🔊 ' + content.substring(0, 20) + '...', 'success');
+                            }).catch(e => {
+                                // 浏览器 autoplay 被阻止，显示更醒目的提示
+                                console.warn('Autoplay blocked:', e.message);
+                                // 显示弹出式通知
+                                showAutoPlayNotification(content);
                             });
                         }
                     })
                     .catch(() => {});
             }
             lastTriggeredCount = current;
+        }
+
+        function showAutoPlayNotification(content) {
+            // 移除之前的通知
+            const existing = document.querySelector('.autoplay-notification');
+            if (existing) existing.remove();
+            
+            const notif = document.createElement('div');
+            notif.className = 'autoplay-notification';
+            notif.innerHTML = `
+                <div class="autoplay-inner">
+                    <span class="autoplay-icon">🔊</span>
+                    <span class="autoplay-text">${escapeHtml(content)}</span>
+                    <button class="autoplay-btn" onclick="playAudioNow('${escapeHtml(content)}')">点击试听</button>
+                    <button class="autoplay-close" onclick="this.parentElement.parentElement.remove()">×</button>
+                </div>
+            `;
+            document.body.appendChild(notif);
+            setTimeout(() => notif.classList.add('show'), 10);
+        }
+
+        function playAudioNow(text) {
+            const player = document.getElementById('auto-player');
+            player.pause();
+            player.currentTime = 0;
+            player.src = '/api/tts/generate?text=' + encodeURIComponent(text);
+            player.load();
+            player.play().catch(e => {
+                showToast('❌ 播放失败，请检查浏览器设置: ' + e.message, 'error');
+            });
+            // 移除通知
+            const notif = document.querySelector('.autoplay-notification');
+            if (notif) notif.remove();
         }
 
         // ====== 自动播报开关 ======

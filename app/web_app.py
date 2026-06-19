@@ -67,14 +67,20 @@ def create_web_app(db, scheduler, tts_service, config):
 
     @app.route("/api/tts/generate")
     def api_tts_generate():
-        """生成 TTS 音频并返回 WAV 文件（浏览器播放用）"""
+        """生成 TTS 音频（浏览器播放用）
+        返回 MP3 或 WAV 文件，由 TTS 引擎决定格式。
+        """
         text = request.args.get("text", "").strip()
         if not text:
             return jsonify({"success": False, "message": "文本不能为空"})
         filepath, err = tts_service.generate_audio_file(text)
         if not filepath:
             return jsonify({"success": False, "message": err or "生成失败"})
-        return send_file(filepath, mimetype="audio/wav")
+        # 根据文件后缀确定正确的 Content-Type
+        ext = os.path.splitext(filepath)[1].lower()
+        mimetypes = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg"}
+        mime = mimetypes.get(ext, "audio/wav")
+        return send_file(filepath, mimetype=mime)
 
     @app.route("/api/audio/<filename>")
     def api_serve_audio(filename):

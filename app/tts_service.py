@@ -380,23 +380,64 @@ class TTSService:
         return result
 
     def generate_audio_file(self, text):
-        """生成音频文件并返回文件路径（不播放，供Web下载用）"""
+        """生成音频文件并返回文件路径（不播放，供 Web 浏览器下载/试听用）
+        使用配置的 TTS_PROVIDER 引擎。
+        返回: (filepath, None) 成功; (None, error_msg) 失败
+        """
+        provider = self.config.TTS_PROVIDER
         timestamp = int(time.time() * 1000)
-        filename = f"tts_{timestamp}.wav"
-        filepath = os.path.join(self.audio_dir, filename)
 
-        try:
-            result = subprocess.run(
-                ["espeak-ng", "-v", "zh", "-w", filepath, text],
-                capture_output=True, timeout=30
-            )
-            if result.returncode != 0:
-                return None, result.stderr.decode()
-            return filepath, None
-        except FileNotFoundError:
-            return None, "espeak-ng 未安装"
-        except Exception as e:
-            return None, str(e)
+        if provider == "edge":
+            # edge-tts 生成 MP3
+            filename = f"tts_{timestamp}.mp3"
+            filepath = os.path.join(self.audio_dir, filename)
+            env = os.environ.copy()
+            env["PATH"] = env.get("PATH", "") + ":" + os.path.expanduser("~/.local/bin")
+            try:
+                result = subprocess.run(
+                    ["edge-tts", "--voice", self.config.TTS_VOICE,
+                     "--text", text, "--write-media", filepath],
+                    capture_output=True, timeout=30, env=env
+                )
+                if result.returncode != 0 or not os.path.exists(filepath) or os.path.getsize(filepath) == 0:
+                    stderr = result.stderr.decode(errors='replace')
+                    return None, f"edge-tts 生成失败: {stderr[:200]}"
+                return filepath, None
+            except FileNotFoundError:
+                return None, "edge-tts 未安装"
+            except subprocess.TimeoutExpired:
+                return None, "edge-tts 生成超时"
+            except Exception as e:
+                return None, str(e)
+
+        else:
+            # espeak-ng 或其他 fallback 生成 WAV
+            filename = f"tts_{timestamp}.wav"
+            filepath = os.path.join(self.audio_dir, filename)
+            engine = "espeak-ng"
+            try:
+                result = subprocess.run(
+                    [engine, "-v", "zh", "-w", filepath, text],
+                    capture_output=True, timeout=30
+                )
+                if result.returncode != 0:
+                    stderr = result.stderr.decode(errors='replace')
+                    if "zh" in stderr.lower() or "voice" in stderr.lower():
+                        result = subprocess.run(
+                            [engine, "-v", "en", "-w", filepath, text],
+                            capture_output=True, timeout=30
+                        )
+                        if result.returncode != 0:
+                            return None, f"{engine} 生成失败: {result.stderr.decode(errors='replace')[:200]}"
+                    else:
+                        return None, stderr[:200]
+                if not os.path.exists(filepath) or os.path.getsize(filepath) == 0:
+                    return None, f"{engine} 生成了空文件"
+                return filepath, None
+            except FileNotFoundError:
+                return None, f"{engine} 未安装"
+            except Exception as e:
+                return None, str(e)
 
     def speak_blocking(self, text):
         """阻塞式 TTS（等待播放完成）"""
