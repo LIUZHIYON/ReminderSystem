@@ -17,6 +17,8 @@
                 <button onclick="refreshData()" class="btn btn-primary">🔄 刷新</button>
                 <button onclick="triggerCheck()" class="btn btn-warning">⚡ 立即检查</button>
                 <button onclick="reloadJson()" class="btn btn-info">📄 导入 JSON</button>
+                <button id="auto-play-toggle" onclick="toggleAutoPlay()" class="btn btn-success">🔊 自动播报: 开</button>
+                <button onclick="runDiagnostic()" class="btn" style="background:#a78bfa">🔧 诊断</button>
             </div>
         </header>
 
@@ -67,6 +69,7 @@
                 </div>
                 <div class="quick-times">
                     <span class="quick-label">快速设置：</span>
+                    <button type="button" class="quick-btn" data-minutes="1">1分钟后</button>
                     <button type="button" class="quick-btn" data-minutes="5">5分钟后</button>
                     <button type="button" class="quick-btn" data-minutes="15">15分钟后</button>
                     <button type="button" class="quick-btn" data-minutes="30">30分钟后</button>
@@ -76,12 +79,32 @@
             </form>
         </section>
 
-        <!-- 下一条提醒 -->
-        <section class="next-reminder" id="next-reminder-section">
-            <h3>📌 下一条提醒</h3>
-            <div id="next-reminder-content">
-                <span class="placeholder">无待处理提醒 ✅</span>
+        <!-- 下一条提醒 + TTS测试 -->
+        <div class="info-grid">
+            <section class="info-card next-reminder" id="next-reminder-section">
+                <h3>📌 下一条提醒</h3>
+                <div id="next-reminder-content">
+                    <span class="placeholder">无待处理提醒 ✅</span>
+                </div>
+            </section>
+
+            <section class="info-card scheduler-status">
+                <h3>⚙️ 调度器状态</h3>
+                <div id="scheduler-stats">
+                    <span class="placeholder">加载中...</span>
+                </div>
+            </section>
+        </div>
+
+        <!-- TTS 语音测试 -->
+        <section class="add-reminder tts-test">
+            <h3>🔊 语音播报测试</h3>
+            <div class="tts-test-row">
+                <input type="text" id="tts-test-text" placeholder="输入要测试的文字..." value="您好，欢迎使用提醒系统">
+                <button onclick="testTtsBoard()" class="btn btn-primary">🔊 板子播报</button>
+                <button onclick="testTtsWeb()" class="btn btn-info">🌐 浏览器试听</button>
             </div>
+            <div id="tts-test-result" style="margin-top:8px;font-size:13px;color:var(--text-muted)"></div>
         </section>
 
         <!-- 提醒列表 -->
@@ -130,10 +153,79 @@
         </section>
     </div>
 
+    <!-- 编辑提醒弹窗 -->
+    <div class="modal-overlay" id="edit-modal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>✏️ 编辑提醒</h3>
+                <button class="modal-close" onclick="closeEditModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="edit-id">
+                <div class="form-group">
+                    <label for="edit-content">提醒内容</label>
+                    <input type="text" id="edit-content" placeholder="提醒内容">
+                </div>
+                <div class="form-group">
+                    <label for="edit-time">提醒时间</label>
+                    <input type="datetime-local" id="edit-time">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-info" onclick="saveEdit()">💾 保存</button>
+                <button class="btn" onclick="closeEditModal()" style="background:#64748b">取消</button>
+            </div>
+        </div>
+    </div>
+
     <!-- 隐藏的 audio 播放器 -->
     <audio id="audio-player" style="display:none"></audio>
+    <audio id="auto-player" style="display:none"></audio>
 
     <script>
+        // ====== 自动播报跟踪 ======
+        let lastTriggeredCount = 0;
+        let autoPlayBrowser = localStorage.getItem('reminder_autoplay') !== '0';  // 浏览器端自动播报开关，默认开
+        let lastAutoPlayTime = 0;    // 防止重复播报
+        
+        function checkNewTriggered(stats) {
+            const current = stats.triggered || 0;
+            if (current > lastTriggeredCount && lastTriggeredCount > 0 && autoPlayBrowser) {
+                // 有新的提醒被触发了，获取最新触发的一条
+                const now = Date.now();
+                if (now - lastAutoPlayTime < 5000) return; // 5秒内不重复
+                lastAutoPlayTime = now;
+                
+                // 获取最新触发的提醒
+                fetch('/api/reminders?status=triggered&limit=1')
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.success && data.data.length > 0) {
+                            const content = data.data[0].content;
+                            const player = document.getElementById('auto-player');
+                            player.src = '/api/tts/generate?text=' + encodeURIComponent(content);
+                            player.play().catch(e => {
+                                // 浏览器可能限制自动播放，显示通知
+                                showToast('🔊 新提醒: ' + content + ' (点击顶部按钮试听)', 'info');
+                            });
+                        }
+                    })
+                    .catch(() => {});
+            }
+            lastTriggeredCount = current;
+        }
+
+        // ====== 自动播报开关 ======
+        function toggleAutoPlay() {
+            autoPlayBrowser = !autoPlayBrowser;
+            const btn = document.getElementById('auto-play-toggle');
+            if (btn) {
+                btn.textContent = autoPlayBrowser ? '🔊 自动播报: 开' : '🔇 自动播报: 关';
+                btn.className = autoPlayBrowser ? 'btn btn-success' : 'btn btn-secondary';
+            }
+            localStorage.setItem('reminder_autoplay', autoPlayBrowser ? '1' : '0');
+        }
+
         // ====== 实时时钟 ======
         function updateClock() {
             const now = new Date();
@@ -149,7 +241,6 @@
         // ====== 初始化日期控件默认值 ======
         function initDateTime() {
             const now = new Date();
-            // 默认设为1小时后
             now.setHours(now.getHours() + 1);
             const y = now.getFullYear();
             const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -191,7 +282,6 @@
             const timeRaw = document.getElementById('reminder-time').value;
             if (!content) { alert('请输入提醒内容'); return; }
             if (!timeRaw) { alert('请选择提醒时间'); return; }
-            // 转成 YYYY-MM-DD HH:mm:ss
             const reminder_time = timeRaw.replace('T', ' ') + ':00';
 
             fetch('/api/reminders', {
@@ -215,7 +305,6 @@
         // ====== 播报音频（浏览器播放） ======
         function playTts(text) {
             const player = document.getElementById('audio-player');
-            // 用 /api/tts/generate 获取 WAV 并播放
             const url = '/api/tts/generate?text=' + encodeURIComponent(text);
             player.src = url;
             player.play().catch(e => {
@@ -230,6 +319,8 @@
                 .then(data => {
                     if (!data.success) return;
                     const s = data.data;
+                    // 检测是否有新触发的提醒
+                    checkNewTriggered(s);
                     document.getElementById('stat-pending').textContent = s.pending || 0;
                     document.getElementById('stat-triggered').textContent = s.triggered || 0;
                     document.getElementById('stat-failed').textContent = s.failed || 0;
@@ -243,13 +334,74 @@
                             <div class="next-item">
                                 <span class="next-text">${escapeHtml(s.next_reminder.content)}</span>
                                 <span class="next-time">🕐 ${s.next_reminder.reminder_time}</span>
-                                <button onclick="playTts('${escapeHtml(s.next_reminder.content)}')" class="btn-sm" title="试听">🔊</button>
+                                <button onclick="playTts('${escapeHtml(s.next_reminder.content)}')" class="btn-sm" title="试听">🌐</button>
+                                <button onclick="playNextOnBoard()" class="btn-sm" title="板子播报">🔊</button>
                             </div>
                         `;
                     } else {
                         nextDiv.innerHTML = '<span class="placeholder">无待处理提醒 ✅</span>';
                     }
                 });
+        }
+
+        function playNextOnBoard() {
+            // 找到下一条提醒的内容并播报
+            const nextText = document.querySelector('.next-text');
+            if (!nextText) { showToast('⚠️ 没有下一条提醒', 'warning'); return; }
+            const text = nextText.textContent;
+            fetch('/api/test-tts?text=' + encodeURIComponent(text))
+                .then(r => r.json())
+                .then(d => showToast(d.success ? '🔊 板子播放中' : '❌ 失败: ' + d.message, d.success ? 'success' : 'error'));
+        }
+
+        // ====== 调度器状态 ======
+        function loadSchedulerStats() {
+            fetch('/api/scheduler/stats')
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) return;
+                    const s = data.data;
+                    const div = document.getElementById('scheduler-stats');
+                    div.innerHTML = `
+                        <div class="scheduler-grid">
+                            <span class="sched-item">🔄 检查: <strong>${s.total_checks}</strong> 次</span>
+                            <span class="sched-item">🔊 已播报: <strong>${s.reminders_triggered}</strong> 条</span>
+                            <span class="sched-item">📄 JSON导入: <strong>${s.json_imports}</strong> 次</span>
+                            <span class="sched-item">🚀 状态: <strong class="${s.running ? 'text-success' : 'text-danger'}">${s.running ? '运行中 ✅' : '已停止 ❌'}</strong></span>
+                        </div>
+                    `;
+                })
+                .catch(() => {
+                    document.getElementById('scheduler-stats').innerHTML = '<span class="placeholder">获取失败</span>';
+                });
+        }
+
+        // ====== TTS 测试 ======
+        function testTtsBoard() {
+            const text = document.getElementById('tts-test-text').value.trim();
+            if (!text) { showToast('⚠️ 请输入测试文字', 'warning'); return; }
+            const resultDiv = document.getElementById('tts-test-result');
+            resultDiv.textContent = '⏳ 板子正在播报...';
+            fetch('/api/test-tts?text=' + encodeURIComponent(text))
+                .then(r => r.json())
+                .then(d => {
+                    resultDiv.textContent = d.success ? '✅ 播报成功' : '❌ 失败: ' + d.message;
+                    if (d.success) refreshData();
+                })
+                .catch(e => { resultDiv.textContent = '❌ ' + e.message; });
+        }
+
+        function testTtsWeb() {
+            const text = document.getElementById('tts-test-text').value.trim();
+            if (!text) { showToast('⚠️ 请输入测试文字', 'warning'); return; }
+            const player = document.getElementById('audio-player');
+            const resultDiv = document.getElementById('tts-test-result');
+            player.src = '/api/tts/generate?text=' + encodeURIComponent(text);
+            player.play().then(() => {
+                resultDiv.textContent = '🌐 浏览器播放中...';
+            }).catch(e => {
+                resultDiv.textContent = '❌ 播放失败: ' + e.message;
+            });
         }
 
         // ====== 加载提醒列表 ======
@@ -272,8 +424,9 @@
                             <td><span class="badge badge-${r.status}">${statusLabel(r.status)}</span></td>
                             <td>${r.triggered_at || '-'}</td>
                             <td class="actions">
-                                <button onclick="playTts('${escapeHtml(r.content)}')" class="btn-sm" title="浏览器播放">🌐</button>
+                                <button onclick="playTts('${escapeHtml(r.content)}')" class="btn-sm" title="浏览器试听">🌐</button>
                                 <button onclick="boardReplay(${r.id})" class="btn-sm" title="板子播报">🔊</button>
+                                <button onclick="openEditModal(${r.id}, '${escapeHtml(r.content)}', '${r.reminder_time || ''}')" class="btn-sm btn-edit" title="编辑">✏️</button>
                                 <button onclick="deleteReminder(${r.id})" class="btn-sm btn-danger" title="删除">🗑️</button>
                             </td>
                         </tr>
@@ -330,6 +483,7 @@
             updateStats();
             loadReminders();
             loadTtsLogs();
+            loadSchedulerStats();
         }
 
         function triggerCheck() {
@@ -342,6 +496,38 @@
             fetch('/api/refresh')
                 .then(r => r.json())
                 .then(d => { showToast(d.message, 'info'); refreshData(); });
+        }
+
+        function runDiagnostic() {
+            showToast('🔧 正在诊断系统...', 'info');
+            fetch('/api/diagnostic')
+                .then(r => r.json())
+                .then(d => {
+                    if (!d.success) return;
+                    const diag = d.data;
+                    let msg = '=== 🛠️ 系统诊断 ===\n\n';
+                    msg += `TTS引擎: ${diag.tts_provider}\n`;
+                    msg += `音频设备: ${diag.audio_device}\n\n`;
+                    msg += '=== TTS工具 ===\n';
+                    for (const [k, v] of Object.entries(diag.tts_tools)) {
+                        msg += `  ${k}: ${v ? '✅' : '❌'}\n`;
+                    }
+                    msg += '\n=== 音频播放器 ===\n';
+                    for (const [k, v] of Object.entries(diag.players)) {
+                        msg += `  ${k}: ${v ? '✅' : '❌'}\n`;
+                    }
+                    if (diag.issues && diag.issues.length) {
+                        msg += '\n⚠️ 问题:\n';
+                        diag.issues.forEach(i => msg += `  - ${i}\n`);
+                    } else {
+                        msg += '\n✅ 未检测到问题\n';
+                    }
+                    if (diag.system) {
+                        msg += `\n系统: ${diag.system.platform}\n`;
+                    }
+                    alert(msg);
+                })
+                .catch(e => showToast('❌ 诊断失败: ' + e, 'error'));
         }
 
         function boardReplay(id) {
@@ -359,6 +545,50 @@
                 .then(r => r.json())
                 .then(d => { showToast(d.message, 'info'); refreshData(); });
         }
+
+        // ====== 编辑提醒 ======
+        function openEditModal(id, content, time) {
+            document.getElementById('edit-id').value = id;
+            document.getElementById('edit-content').value = content;
+            if (time && time !== '-') {
+                document.getElementById('edit-time').value = time.replace(' ', 'T');
+            }
+            document.getElementById('edit-modal').classList.add('active');
+        }
+
+        function closeEditModal() {
+            document.getElementById('edit-modal').classList.remove('active');
+        }
+
+        function saveEdit() {
+            const id = document.getElementById('edit-id').value;
+            const content = document.getElementById('edit-content').value.trim();
+            const timeRaw = document.getElementById('edit-time').value;
+            const reminder_time = timeRaw ? timeRaw.replace('T', ' ') + ':00' : '';
+
+            if (!content && !reminder_time) {
+                showToast('⚠️ 内容和时间至少填写一项', 'warning');
+                return;
+            }
+
+            fetch(`/api/reminders/${id}`, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({content: content || null, reminder_time: reminder_time || null})
+            })
+            .then(r => r.json())
+            .then(d => {
+                showToast(d.message, d.success ? 'success' : 'warning');
+                if (d.success) {
+                    closeEditModal();
+                    refreshData();
+                }
+            });
+        }
+
+        document.getElementById('edit-modal').addEventListener('click', function(e) {
+            if (e.target === this) closeEditModal();
+        });
 
         // ====== Toast 通知 ======
         function showToast(msg, type) {
@@ -387,6 +617,18 @@
         // ====== 自动刷新（每15秒） ======
         refreshData();
         setInterval(refreshData, 15000);
+
+        // 初始化自动播报按钮状态
+        const toggleBtn = document.getElementById('auto-play-toggle');
+        if (toggleBtn && !autoPlayBrowser) {
+            toggleBtn.textContent = '\uD83D\uDD07 自动播报: 关';
+            toggleBtn.className = 'btn btn-secondary';
+        }
+
+        // 用户点击页面时触发一次交互，使浏览器允许后续 autoplay
+        document.addEventListener('click', function enableAudio() {
+            document.removeEventListener('click', enableAudio);
+        }, { once: true });
     </script>
 </body>
 </html>

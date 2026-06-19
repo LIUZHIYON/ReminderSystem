@@ -46,6 +46,17 @@ def create_web_app(db, scheduler, tts_service, config):
         ok = db.delete_reminder(rid)
         return jsonify({"success": ok, "message": "已删除" if ok else "未找到该提醒"})
 
+    @app.route("/api/reminders/<int:rid>", methods=["PUT"])
+    def api_update_reminder(rid):
+        """修改提醒（内容和时间）"""
+        data = request.json
+        content = data.get("content", "").strip() or None
+        reminder_time = data.get("reminder_time", "").strip() or None
+        if not content and not reminder_time:
+            return jsonify({"success": False, "message": "没有需要修改的内容"})
+        ok, msg = db.update_reminder(rid, content=content, reminder_time=reminder_time)
+        return jsonify({"success": ok, "message": msg})
+
     @app.route("/api/reminders/<int:rid>/status", methods=["POST"])
     def api_update_status(rid):
         status = request.json.get("status", "triggered")
@@ -133,10 +144,39 @@ def create_web_app(db, scheduler, tts_service, config):
             scheduler.run_once()
         return jsonify({"success": True, "message": "检查已触发"})
 
+    @app.route("/api/scheduler/stats")
+    def api_scheduler_stats():
+        """获取调度器运行统计"""
+        if scheduler:
+            return jsonify({"success": True, "data": scheduler.get_stats()})
+        return jsonify({"success": False, "message": "调度器未运行"})
+
     @app.route("/api/test-tts")
     def api_test_tts():
         text = request.args.get("text", "您好，这是一条测试语音。")
         success, result = tts_service.speak(text)
-        return jsonify({"success": success, "message": result})
+        return jsonify({"success": success, "message": result, "file": result if success else None})
+
+    @app.route("/api/test-tts-web", methods=["POST"])
+    def api_test_tts_web():
+        """Web端测试TTS - 生成音频文件返回（不播报）"""
+        data = request.json or {}
+        text = data.get("text", "您好，这是一条测试语音。")
+        filepath, err = tts_service.generate_audio_file(text)
+        if filepath:
+            return send_file(filepath, mimetype="audio/wav", as_attachment=False)
+        return jsonify({"success": False, "message": err or "生成失败"})
+
+    @app.route("/api/diagnostic")
+    def api_diagnostic():
+        """系统诊断 - 检查音频播放能力"""
+        diag = tts_service.diagnostic()
+        # 补充一些系统信息
+        import platform
+        diag["system"] = {
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+        }
+        return jsonify({"success": True, "data": diag})
 
     return app

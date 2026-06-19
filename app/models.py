@@ -263,6 +263,51 @@ class ReminderDB:
         finally:
             conn.close()
 
+    def get_reminder_by_id(self, reminder_id):
+        """根据 ID 获取单条提醒"""
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM reminders WHERE id=?", (reminder_id,)
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def update_reminder(self, reminder_id, content=None, reminder_time=None):
+        """更新提醒的内容和/或时间（仅允许 pending 状态的提醒）"""
+        conn = self._get_conn()
+        try:
+            # 先获取当前记录
+            existing = conn.execute(
+                "SELECT * FROM reminders WHERE id=? AND status='pending'",
+                (reminder_id,)
+            ).fetchone()
+            if not existing:
+                return False, "提醒不存在或已触发，无法修改"
+
+            new_content = content if content else existing["content"]
+            new_time = reminder_time if reminder_time else existing["reminder_time"]
+
+            # 检查是否与现有 pending 提醒冲突（去重）
+            dup = conn.execute("""
+                SELECT id FROM reminders
+                WHERE content=? AND reminder_time=? AND status='pending' AND id!=?
+            """, (new_content, new_time, reminder_id)).fetchone()
+            if dup:
+                return False, "已存在相同内容和时间的提醒"
+
+            conn.execute("""
+                UPDATE reminders SET content=?, reminder_time=?
+                WHERE id=?
+            """, (new_content, new_time, reminder_id))
+            conn.commit()
+            return True, "更新成功"
+        except Exception as e:
+            return False, str(e)
+        finally:
+            conn.close()
+
     def count_reminders_by_status(self):
         """按状态统计"""
         conn = self._get_conn()
