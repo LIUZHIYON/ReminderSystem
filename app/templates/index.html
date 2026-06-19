@@ -581,11 +581,50 @@
                 });
         }
 
+        // ====== 删除提醒 ======
         function deleteReminder(id) {
-            if (!confirm('确定删除这条提醒？')) return;
-            fetch(`/api/reminders/${id}`, { method: 'DELETE' })
-                .then(r => r.json())
-                .then(d => { showToast(d.message, 'info'); refreshData(); });
+            console.log('deleteReminder called with id:', id);
+            // 使用自定义确认弹窗
+            showConfirmDialog(
+                '确定删除这条提醒？',
+                function() {
+                    console.log('Deleting reminder:', id);
+                    fetch('/api/reminders/' + id, { method: 'DELETE' })
+                        .then(function(r) { return r.json(); })
+                        .then(function(d) {
+                            showToast(d.message, 'info');
+                            refreshData();
+                        })
+                        .catch(function(e) {
+                            console.error('Delete failed:', e);
+                            showToast('删除失败: ' + e.message, 'error');
+                        });
+                }
+            );
+        }
+
+        // ====== 自定义确认弹窗 ======
+        function showConfirmDialog(message, onConfirm) {
+            var overlay = document.createElement('div');
+            overlay.className = 'confirm-overlay';
+            overlay.innerHTML = '<div class="confirm-box">' +
+                '<div class="confirm-msg">' + escapeHtml(message) + '</div>' +
+                '<div class="confirm-actions">' +
+                '<button class="btn btn-primary" id="confirm-yes">确定</button>' +
+                '<button class="btn btn-secondary" id="confirm-no">取消</button>' +
+                '</div></div>';
+            document.body.appendChild(overlay);
+            setTimeout(function() { overlay.classList.add('show'); }, 10);
+            document.getElementById('confirm-yes').addEventListener('click', function() {
+                overlay.remove();
+                if (onConfirm) onConfirm();
+            });
+            document.getElementById('confirm-no').addEventListener('click', function() {
+                overlay.remove();
+            });
+            overlay.addEventListener('click', function(e) {
+                if (e.target === overlay) overlay.remove();
+            });
         }
 
         // ====== 编辑提醒 ======

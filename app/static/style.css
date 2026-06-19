@@ -428,6 +428,53 @@ header h1 {
 
 .autoplay-close:hover { color: var(--text); }
 
+/* 自定义确认对话框 */
+.confirm-overlay {
+    display: flex;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.6);
+    z-index: 99999;
+    justify-content: center;
+    align-items: center;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.confirm-overlay.show {
+    opacity: 1;
+}
+
+.confirm-box {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    min-width: 320px;
+    max-width: 90vw;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+    animation: modalIn 0.2s ease;
+}
+
+.confirm-msg {
+    font-size: 16px;
+    color: var(--text);
+    margin-bottom: 20px;
+    text-align: center;
+}
+
+.confirm-actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+}
+
+.confirm-actions .btn {
+    min-width: 100px;
+    padding: 10px 24px;
+    font-size: 14px;
+}
+
 /* Section */
 section h2 {
     font-size: 17px;
